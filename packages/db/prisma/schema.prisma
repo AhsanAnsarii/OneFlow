@@ -1,0 +1,246 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum JobStatus {
+  PENDING
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELED
+}
+
+enum ArtifactKind {
+  SOURCE
+  DERIVATIVE
+  METADATA
+  ARCHIVE
+}
+
+enum ProviderStatus {
+  ACTIVE
+  DISABLED
+  DEPRECATED
+}
+
+model User {
+  id             String          @id @default(cuid())
+  email          String          @unique
+  emailVerified  DateTime?
+  name           String?
+  image          String?
+  role           UserRole        @default(USER)
+  accounts       Account[]
+  sessions       Session[]
+  sourceItems    SourceItem[]
+  jobs           Job[]
+  downloadTokens DownloadToken[]
+  auditLogs      AuditLog[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([role])
+}
+
+model Account {
+  id                String @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Provider {
+  id            String         @id @default(cuid())
+  key           String         @unique
+  name          String
+  status        ProviderStatus @default(ACTIVE)
+  baseUrl       String?
+  config        Json?
+  capabilities  Json?
+  sourceItems   SourceItem[]
+  jobs          Job[]
+  auditLogs     AuditLog[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([status])
+}
+
+model SourceItem {
+  id             String     @id @default(cuid())
+  userId         String?
+  providerId     String
+  originalUrl    String
+  canonicalUrl   String     @unique
+  externalId     String?
+  title          String?
+  description    String?
+  thumbnailUrl   String?
+  metadata       Json?
+  capabilities   Json?
+  lastResolvedAt DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  provider       Provider   @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  user           User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  jobs           Job[]
+  auditLogs      AuditLog[]
+  artifacts      Artifact[]
+
+  // External identifiers are provider-scoped and are used to avoid duplicate source records.
+  @@unique([providerId, externalId])
+  @@index([userId])
+  @@index([providerId])
+  @@index([lastResolvedAt])
+}
+
+model Job {
+  id              String     @id @default(cuid())
+  userId          String?
+  providerId      String
+  sourceItemId    String
+  requestedAction String
+  status          JobStatus  @default(PENDING)
+  stage           String?
+  progress        Int        @default(0)
+  input           Json?
+  options         Json?
+  resultSummary   Json?
+  errorCode       String?
+  errorMessage    String?
+  queuedAt        DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  failedAt        DateTime?
+  attempts        Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  provider        Provider   @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  sourceItem      SourceItem @relation(fields: [sourceItemId], references: [id], onDelete: Restrict)
+  user            User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  artifacts       Artifact[]
+  auditLogs       AuditLog[]
+
+  @@index([userId])
+  @@index([providerId])
+  @@index([sourceItemId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Artifact {
+  id             String        @id @default(cuid())
+  jobId          String
+  sourceItemId   String?
+  kind           ArtifactKind
+  storageBucket  String
+  storageKey     String        @unique
+  fileName       String
+  mimeType       String?
+  sizeBytes      BigInt?
+  checksumSha256 String?
+  metadata       Json?
+  isPrimary      Boolean       @default(false)
+  expiresAt      DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  job            Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  sourceItem     SourceItem?   @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
+  downloadTokens DownloadToken[]
+  auditLogs      AuditLog[]
+
+  // Storage keys must remain globally unique so artifact lookups stay deterministic across providers.
+  @@index([jobId])
+  @@index([sourceItemId])
+  @@index([kind])
+  @@index([expiresAt])
+}
+
+model DownloadToken {
+  id         String    @id @default(cuid())
+  artifactId String
+  userId     String?
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+  artifact   Artifact  @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  // Only a hash is stored so leaked database records cannot be used as direct download credentials.
+  @@index([artifactId])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id           String     @id @default(cuid())
+  userId       String?
+  providerId   String?
+  sourceItemId String?
+  jobId        String?
+  artifactId   String?
+  action       String
+  entityType   String
+  entityId     String?
+  level        String?
+  message      String?
+  payload      Json?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime   @default(now())
+  artifact     Artifact?  @relation(fields: [artifactId], references: [id], onDelete: SetNull)
+  job          Job?       @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  provider     Provider?  @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  sourceItem   SourceItem? @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
+  user         User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([providerId])
+  @@index([sourceItemId])
+  @@index([jobId])
+  @@index([artifactId])
+  @@index([action])
+  @@index([createdAt])
+}

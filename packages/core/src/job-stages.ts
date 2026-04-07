@@ -1,0 +1,14 @@
+export const JOB_STAGES = [
+  'RECEIVED',
+  'VALIDATING',
+  'QUEUED',
+  'RESOLVING_SOURCE',
+  'PREPARING',
+  'PROCESSING',
+  'UPLOADING',
+  'FINALIZING',
+  'COMPLETED',
+  'FAILED',
+] as const;
+
+export const TERMINAL_JOB_STATUSES = ['SUCCEEDED', 'FAILED', 'CANCELED'] as const;
